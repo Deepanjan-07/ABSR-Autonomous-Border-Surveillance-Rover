@@ -12,13 +12,67 @@
 
 ---
 
-## Overview
+## What is ABSR?
 
-**ABSR** separates **deterministic real-time motor/safety control** on an **ESP32-WROOM-32** from **edge AI vision and navigation** on a **Raspberry Pi 4**. Instead of trusting single-camera feeds (which suffer high false-alarm rates in foliage, shadows, and fog) or relying on cellular coverage, ABSR corroborates YOLOv8n detections across **six onboard physical sensors at `5 Hz`**, secures telemetry with **HMAC-SHA256 + anti-replay**, and communicates over an infrastructure-free **`433 MHz` SX1278 LoRa** link to a **NodeMCU ESP8266** ground station.
+### The Problem
+Border perimeters, industrial depots, and remote sites are difficult to monitor reliably:
+- **Camera-only systems** trigger frequent false alarms on stray animals, shadows, swaying foliage, and flat decoys.
+- **Wi-Fi / cellular-dependent robots** lose telemetry and control outside network coverage or during RF disruption.
+- **Manual inspection** exposes human personnel to unknown hazards such as fire, metallic devices/IEDs, or low-visibility blind spots.
+
+### The Solution
+**ABSR (Autonomous Border Surveillance Rover)** is an unmanned 4-wheel-drive ground surveillance rover equipped with **on-device AI vision**, **multi-sensor threat verification**, a **6-DOF robotic manipulator arm**, and an **infrastructure-free `433 MHz` LoRa command link**.
+
+Rather than trusting a single camera feed, ABSR uses vision as an early cue and **physically verifies targets** using ultrasonic ranging, acoustic spikes, flame IR, and inductive metal sensing before raising an alert, locking encrypted evidence, and streaming telemetry + compressed snapshots to an offline ground station.
 
 ---
 
-## System Circuit & Architecture
+## How the Whole System Works
+
+```text
+  [1. PATROL]                    [2. DETECT & TRACK]              [3. VERIFY (FUSION)]           [4. RESPOND OFF-GRID]
+  Manual RC (FlySky)    ───►     YOLOv8n ONNX (Pi 4)     ───►     6-Sensor Check (ESP32)  ───►   Encrypt Snapshot (.enc Vault)
+  or Autonomous GPS              + Auto Pan-Tilt Camera           Ultrasonic + Sound +           + HMAC Signed 433 MHz LoRa
+  Waypoints + Compass            (CH 7/8 Slew-to-Cue)             Flame + Inductive Metal        + SSDV Photo → Ground Station
+```
+
+### Three Ways to Operate ABSR
+| Mode | How It Is Used | What Happens on the Rover |
+|---|---|---|
+| **1. Manual RC + Arm** | Driven live via `FlySky FS-i6 / FS-iA6B` handheld transmitter | Operator controls 4WD motors (`Ch1–Ch4`), `6-DOF` robotic arm + gripper (`PCA9685`), and emergency cutoff (`<700 ms` signal-loss failsafe) |
+| **2. Autonomous GPS Patrol** | Click waypoints (`WP-01..WP-05`) on the Pi dashboard map (`:5000`) | Rover navigates compass + GPS routes autonomously, avoids obstacles (`< 40 cm` sonar), tracks visual cues, and can backtrack along breadcrumbs (`RTB`) |
+| **3. Offline LoRa Ground Station** | Controlled over `433 MHz` radio (`NodeMCU ESP8266` + Laptop `:5001`) | Works with **zero Wi-Fi or cellular towers**; receives authenticated telemetry, GPS coordinates, compressed threat photos (`SSDV`), and sends signed `PATROL` / `HOLD` / `STOP` / `RTB` / `SNAPSHOT` commands |
+
+---
+
+## Repository Structure
+
+```text
+├── UNIFIED_ESP32/
+│   └── UNIFIED_ESP32.ino        # Real-time ESP32-WROOM-32 firmware (motors, i-BUS RC, sonar, GPS, compass, PCA9685, SX1278 LoRa, WDT)
+├── ground_station/
+│   └── ground_station.ino       # NodeMCU ESP8266 433 MHz LoRa USB bridge for offline laptop command center
+├── absr_pi/                     # Raspberry Pi 4 edge-AI & Laptop Ground Station Python stack
+│   ├── app.py                   # Main Pi orchestrator, Flask API & MJPEG/telemetry server (:5000)
+│   ├── vision.py                # OpenCV DNN YOLOv8n ONNX detector + target tracking + SSDV JPEG cropper
+│   ├── fusion.py                # Range-gated L1 WATCH / L2 ALERT / L3 FIRE & METAL multi-sensor threat fusion
+│   ├── nav.py                   # Haversine GPS waypoint navigation, spoof/jump velocity gate & breadcrumb RTB
+│   ├── arm.py                   # Smooth PCA9685 6-DOF arm & pan-tilt servo controller (I2C / ESP32 serial)
+│   ├── link.py                  # Auto-reconnecting USB serial bridge to ESP32 (2.0 s hotplug recovery)
+│   ├── security.py              # HMAC-SHA256 frame auth, anti-replay, Encrypt-then-MAC vault, outbox & zeroization
+│   ├── ssdv.py                  # Base64 chunked threat photo streaming & integrity reassembly over 433 MHz LoRa
+│   ├── ground_station.py        # Offline laptop Ground Station server (:5001) & signed command dispatcher
+│   ├── config.py                # Tunable pins, fusion weights, GPS sanity thresholds, LoRa & vault settings
+│   ├── setup_pi.sh              # One-command Raspberry Pi dependency & systemd service setup
+│   └── web/                     # Prebuilt React + Leaflet tactical UI & HUD overlay
+└── docs/                        # Hardware prototype photo, live GPS map crop, full wiring diagram & A3 poster preview
+```
+
+---
+
+## System Circuit & Dual-Compute Architecture
+
+**ABSR** separates **deterministic real-time motor/safety control** on an **ESP32-WROOM-32** from **edge AI vision and navigation** on a **Raspberry Pi 4**. Running OpenCV neural inference directly alongside microsecond ultrasonic echoes and PWM motor loops on Linux risks jitter, brownouts, and delayed emergency stops — splitting those roles keeps locomotion and failsafes strictly real-time while dedicating the Pi 4 to vision, fusion, cryptography, and mapping.
 
 <p align="center">
   <img src="docs/circuit_diagram.jpg" alt="ABSR Complete System Circuit Diagram" width="95%" />
