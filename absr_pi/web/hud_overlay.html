@@ -1,0 +1,180 @@
+<!-- ABSR Tactical SSDV, Level 1-3 Escalation & Security HUD (shared by :5000 and :5001) -->
+<style>
+  #absr-hud-wrap {
+    position: fixed; right: 14px; bottom: 14px; z-index: 99999;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    color: #e2e8f0; width: 340px; max-width: calc(100vw - 24px);
+    background: rgba(6, 26, 61, 0.95); border: 1.5px solid #00e5ff;
+    border-radius: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.65);
+    backdrop-filter: blur(8px); overflow: hidden;
+  }
+  #absr-hud-hdr {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; background: #0b2859; border-bottom: 1px solid #1e3a6e;
+    cursor: pointer; user-select: none;
+  }
+  #absr-hud-hdr .title { font-weight: 700; font-size: 12px; color: #00e5ff; letter-spacing: 0.4px; }
+  #absr-hud-body { padding: 10px 12px; font-size: 12px; line-height: 1.4; }
+  #absr-hud-wrap.min #absr-hud-body { display: none; }
+  .hud-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+    font-weight: 700; background: #1e3a6e; color: #fff;
+  }
+  .hud-pill.t1 { background: #00e5ff; color: #061a3d; }
+  .hud-pill.t2 { background: #ff9f1c; color: #061a3d; }
+  .hud-pill.t3 { background: #ff6b6b; color: #061a3d; }
+  .hud-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: #cbd5e1; }
+  .hud-row b { color: #fff; }
+  #absr-ssdv-box {
+    margin-top: 8px; padding: 8px; border-radius: 8px;
+    background: #04122b; border: 1px solid #1e3a6e; text-align: center;
+  }
+  #absr-ssdv-img {
+    width: 100%; max-height: 180px; object-fit: contain; border-radius: 6px;
+    display: none; border: 1px solid #00f5a0; background: #000;
+  }
+  .hud-bar-bg { height: 6px; background: #162e5c; border-radius: 4px; overflow: hidden; margin-top: 5px; display: none; }
+  .hud-bar-fill { height: 100%; background: #00f5a0; width: 0%; transition: width 0.25s; }
+  .hud-btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .hud-btn {
+    flex: 1; padding: 5px 7px; font-size: 11px; font-weight: 700; border: 0;
+    border-radius: 6px; cursor: pointer; background: #1e4285; color: #fff;
+  }
+  .hud-btn:hover { background: #2959b0; }
+  .hud-btn.accent { background: #00f5a0; color: #061a3d; }
+  .hud-btn.warn { background: #ff9f1c; color: #061a3d; }
+</style>
+
+<div id="absr-hud-wrap">
+  <div id="absr-hud-hdr" onclick="document.getElementById('absr-hud-wrap').classList.toggle('min')">
+    <span class="title">ABSR SECURITY &amp; LORA PHOTO HUD</span>
+    <span id="hud-tier-pill" class="hud-pill">INIT</span>
+  </div>
+  <div id="absr-hud-body">
+    <div class="hud-row"><span>Escalation:</span><b id="hud-tier-txt">Waiting...</b></div>
+    <div class="hud-row"><span>GPS Guard:</span><b id="hud-gps-txt">-</b></div>
+    <div class="hud-row"><span>LoRa HMAC Auth:</span><b id="hud-lora-auth">-</b></div>
+    <div class="hud-row" id="hud-cam-row"><span>Cam Gimbal (CH7/8):</span><b id="hud-cam-txt">90° / 90°</b></div>
+    <div class="hud-row" id="hud-vault-row"><span>Pi CTR Vault:</span><b id="hud-vault-txt">-</b></div>
+
+    <div id="absr-ssdv-box">
+      <div id="hud-ssdv-meta" style="font-size:11px;color:#93c5fd;">No LoRa SSDV photo received yet</div>
+      <div id="hud-ssdv-bar-bg" class="hud-bar-bg"><div id="hud-ssdv-bar" class="hud-bar-fill"></div></div>
+      <img id="absr-ssdv-img" alt="LoRa SSDV Threat Snapshot" />
+    </div>
+
+    <div class="hud-btns" id="hud-actions"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  let lastImgId = null, lastDone = 0, isLocal = true;
+
+  function postCmd(payload) {
+    return fetch('/api/cmd', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    }).then(r => r.json()).catch(() => ({}));
+  }
+
+  function refreshHud() {
+    fetch('/api/state').then(r => r.json()).then(st => {
+      isLocal = !!st.local;
+      const tier = st.tier || 0;
+      const pill = document.getElementById('hud-tier-pill');
+      pill.className = 'hud-pill' + (tier === 1 ? ' t1' : tier === 2 ? ' t2' : tier >= 3 ? ' t3' : '');
+      pill.textContent = 'L' + tier + ' ' + (st.level || 'CLEAR');
+      document.getElementById('hud-tier-txt').textContent = st.tier_label || st.level || 'CLEAR';
+
+      const sec = st.security || {};
+      const gpsEl = document.getElementById('hud-gps-txt');
+      if (sec.gps_spoof) {
+        gpsEl.textContent = 'SPOOF BLOCKED!'; gpsEl.style.color = '#ff6b6b';
+      } else {
+        gpsEl.textContent = sec.gps_ok ? 'Verified Fix' : 'Standby / Indoor';
+        gpsEl.style.color = sec.gps_ok ? '#00f5a0' : '#cbd5e1';
+      }
+
+      const authEl = document.getElementById('hud-lora-auth');
+      authEl.textContent = 'OK:' + (sec.hmac_ok || 0) + ' | Blocked:' + (sec.hmac_bad || 0);
+      authEl.style.color = (sec.hmac_bad || 0) > 0 ? '#ff9f1c' : '#00f5a0';
+
+      const cRow = document.getElementById('hud-cam-row');
+      const vRow = document.getElementById('hud-vault-row');
+      if (isLocal) {
+        cRow.style.display = 'flex';
+        const cam = st.cam || {};
+        document.getElementById('hud-cam-txt').textContent = (cam.pan ?? 90) + '° / ' + (cam.tilt ?? 90) + '°';
+        vRow.style.display = 'flex';
+        const vEl = document.getElementById('hud-vault-txt');
+        vEl.textContent = sec.vault_zeroized ? 'ZEROIZED' : ((sec.vault_count || 0) + ' encrypted | Outbox:' + (sec.outbox || 0));
+        vEl.style.color = sec.vault_zeroized ? '#ff6b6b' : '#00f5a0';
+      } else {
+        cRow.style.display = 'none';
+        vRow.style.display = 'none';
+      }
+
+      const actions = document.getElementById('hud-actions');
+      if (!actions.dataset.bound) {
+        actions.dataset.bound = '1';
+        if (isLocal) {
+          actions.innerHTML = '<button class="hud-btn accent" id="hb-ssdv">Send Photo (LoRa)</button><button class="hud-btn" id="hb-cam">Center Cam</button><button class="hud-btn warn" id="hb-rtb">RTB Home</button>';
+          document.getElementById('hb-ssdv').onclick = () => postCmd({cmd: 'ssdv_send'});
+          document.getElementById('hb-cam').onclick = () => postCmd({cmd: 'cam_center'});
+          document.getElementById('hb-rtb').onclick = () => postCmd({cmd: 'rtb'});
+        } else {
+          actions.innerHTML = '<button class="hud-btn accent" id="hb-snap">Request LoRa Photo</button><button class="hud-btn warn" id="hb-rtb">RTB Command</button>';
+          document.getElementById('hb-snap').onclick = () => postCmd({cmd: 'snapshot'});
+          document.getElementById('hb-rtb').onclick = () => postCmd({cmd: 'rtb'});
+        }
+      }
+
+      const ssdv = st.ssdv || {};
+      const barBg = document.getElementById('hud-ssdv-bar-bg');
+      const bar = document.getElementById('hud-ssdv-bar');
+      const meta = document.getElementById('hud-ssdv-meta');
+      const img = document.getElementById('absr-ssdv-img');
+
+      if (isLocal) {
+        if (ssdv.active) {
+          barBg.style.display = 'block';
+          const pct = ssdv.total ? Math.round(100 * ssdv.sent / ssdv.total) : 0;
+          bar.style.width = pct + '%';
+          meta.textContent = 'TX LoRa Photo #' + ssdv.img_id + ': ' + ssdv.sent + '/' + ssdv.total + ' pkts';
+        } else {
+          barBg.style.display = 'none';
+          meta.textContent = (sec.vault_count || 0) > 0 ? 'Encrypted alerts ready | Click to LoRa TX' : 'SSDV Auto-TX armed on L2/L3 Alert';
+        }
+        if (sec.has_local_photo && sec.vault_count !== lastDone) {
+          lastDone = sec.vault_count;
+          img.src = '/api/ssdv/latest.jpg?t=' + Date.now();
+          img.style.display = 'block';
+        }
+      } else {
+        if (ssdv.receiving) {
+          barBg.style.display = 'block';
+          bar.style.width = (ssdv.pct || 0) + '%';
+          meta.textContent = 'RX LoRa Photo #' + ssdv.cur_id + ': ' + ssdv.got + '/' + ssdv.total + ' (' + (ssdv.pct || 0) + '%)';
+          document.getElementById('absr-hud-wrap').classList.remove('min');
+        } else {
+          barBg.style.display = 'none';
+        }
+        if (ssdv.has_photo) {
+          if (ssdv.completed !== lastDone || ssdv.latest_id !== lastImgId) {
+            lastDone = ssdv.completed; lastImgId = ssdv.latest_id;
+            img.src = '/api/ssdv/latest.jpg?t=' + Date.now();
+            img.style.display = 'block';
+            document.getElementById('absr-hud-wrap').classList.remove('min');
+          }
+          if (!ssdv.receiving) {
+            meta.textContent = 'LoRa Photo #' + ssdv.latest_id + ' (' + ssdv.latest_bytes + ' B, RSSI ' + (ssdv.rssi ?? '-') + ' dBm)';
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  setInterval(refreshHud, 1200);
+  refreshHud();
+})();
+</script>

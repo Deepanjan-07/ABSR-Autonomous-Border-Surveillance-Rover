@@ -1,0 +1,25 @@
+# IDE & Tooling
+.vscode/
+.clangd
+*.code-workspace
+
+# Python cache & environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Large binaries, archives, raw photo dumps & runtime logs
+*.zip
+*.onnx
+*.bin
+*.elf
+PHOTOS/
+PROTATVA26_ABSR_Poster_A3.html
+PROTATVA26_ABSR_Poster_A3.pdf
+PROTATVA26_ABSR_Poster_A3_preview.png
+
+# Runtime field logs & encrypted vault evidence (keep structure only)
+absr_pi/logs/*.csv
+absr_pi/logs/vault/*
+!absr_pi/logs/.keep
